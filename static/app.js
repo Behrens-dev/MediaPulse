@@ -446,6 +446,7 @@ async function loadMedia() {
     audio_codec: $("#m-acodec").value,
     audio_channels: $("#m-achannels").value,
     missing_stereo: $("#m-missing-stereo").checked,
+    missing_51: $("#m-missing-51").checked,
     sort: mState.sorts.map((s) => `${s.field}:${s.dir}`).join(",") || "title",
     offset: mState.offset,
     limit: mState.limit,
@@ -490,7 +491,7 @@ async function loadMedia() {
 }
 
 window.mPage = (dir) => { mState.offset += dir * mState.limit; loadMedia(); };
-["m-search", "m-container", "m-resolution", "m-vcodec", "m-acodec", "m-achannels", "m-missing-stereo"].forEach((id) => {
+["m-search", "m-container", "m-resolution", "m-vcodec", "m-acodec", "m-achannels", "m-missing-stereo", "m-missing-51"].forEach((id) => {
   $("#" + id).addEventListener(id === "m-search" ? "input" : "change", () => {
     mState.offset = 0;
     clearTimeout(window._mT);
@@ -674,6 +675,7 @@ $("#og-save-auto").addEventListener("click", async () => {
     outage_auto_enabled: $("#og-auto-enabled").checked,
     outage_auto_delay_min: Number($("#og-auto-delay").value),
     outage_auto_message: $("#og-auto-msg").value,
+    outage_recovery_enabled: $("#og-recovery").checked,
   });
   toast("Automatic outage notice settings saved");
 });
@@ -698,6 +700,8 @@ async function loadNotifySettings() {
   $("#og-auto-enabled").checked = !!s.outage_auto_enabled;
   $("#og-auto-delay").value = String(s.outage_auto_delay_min || 15);
   $("#og-auto-msg").value = s.outage_auto_message || "";
+  $("#og-recovery").checked = !!s.outage_recovery_enabled;
+  loadLibraryOrder(s.newsletter_library_order || []);
 }
 
 function splitEmails(v) {
@@ -832,6 +836,56 @@ $("#plex-save").addEventListener("click", async () => {
   const m = $("#settings-msg");
   m.textContent = "Saved ✓"; m.className = "msg ok";
   refreshStatus();
+});
+
+/* ---------- newsletter library order ---------- */
+
+let nlLibOrder = [];  // [{key, title}] in email order
+
+async function loadLibraryOrder(savedOrder) {
+  const box = $("#nl-lib-order");
+  let libs;
+  try {
+    libs = await api.get("/api/libraries");
+  } catch (e) {
+    box.innerHTML = `<div class="muted small">Connect Plex to configure the library order (${esc(e.message)})</div>`;
+    return;
+  }
+  const saved = (savedOrder || []).map(String);
+  // saved order first (only libraries that still exist), then the rest in Plex order
+  nlLibOrder = [
+    ...saved.map((k) => libs.find((l) => String(l.key) === k)).filter(Boolean),
+    ...libs.filter((l) => !saved.includes(String(l.key))),
+  ].map((l) => ({ key: String(l.key), title: l.title }));
+  renderLibraryOrder();
+}
+
+function renderLibraryOrder() {
+  const box = $("#nl-lib-order");
+  if (!nlLibOrder.length) {
+    box.innerHTML = `<div class="muted small">No libraries found.</div>`;
+    return;
+  }
+  box.innerHTML = nlLibOrder.map((l, i) => `
+    <div class="order-row">
+      <span class="order-num">${i + 1}</span>
+      <span class="order-title">${esc(l.title)}</span>
+      <button class="btn ghost small" data-dir="-1" data-i="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
+      <button class="btn ghost small" data-dir="1" data-i="${i}" ${i === nlLibOrder.length - 1 ? "disabled" : ""}>↓</button>
+    </div>`).join("");
+  $$("#nl-lib-order button").forEach((b) =>
+    b.addEventListener("click", () => {
+      const i = +b.dataset.i, j = i + (+b.dataset.dir);
+      [nlLibOrder[i], nlLibOrder[j]] = [nlLibOrder[j], nlLibOrder[i]];
+      renderLibraryOrder();
+    }));
+}
+
+$("#nl-save-order").addEventListener("click", async () => {
+  await api.post("/api/settings", {
+    newsletter_library_order: nlLibOrder.map((l) => l.key),
+  });
+  toast("Library order saved");
 });
 
 /* ---------- backup & restore ---------- */

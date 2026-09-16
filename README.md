@@ -64,7 +64,8 @@ Runs as a single lightweight Docker container, designed for TrueNAS SCALE.
   caches container, video codec, resolution, file size, bitrate **and every audio track in the
   file** (codec, channels, language). Then you can:
   - See an "Audio health" report: how many items have **no stereo track**, how many have
-    multiple audio tracks, codec/channel-layout breakdowns.
+    multiple audio tracks, codec/channel-layout breakdowns. Filter for items missing a
+    stereo track or missing a 5.1 track.
   - Filter the library for things like *"MKVs with a TrueHD 7.1 track but no 2.0 track"* or
     *"anything with only AC3"* — perfect for planning ffmpeg re-encodes (then queue them
     in [MediaForge](mediaforge/README.md)).
@@ -76,13 +77,16 @@ Runs as a single lightweight Docker container, designed for TrueNAS SCALE.
 - **Recently added** — digest with poster art. Movies show poster + summary; TV shows show the
   series poster + series summary with a bulleted list of exactly which episodes were added
   (S08E07 · Baja, …); music groups new tracks by album. Send on demand or on an automatic
-  monthly schedule, with an optional personal note.
+  monthly schedule, with an optional personal note, and put the libraries in whatever
+  order you like (movies first, documentaries last, …).
 - **Recommendations** — search your own libraries, pick titles (poster art included), add a
   personal note per title, and send a styled "My recommended watch list" email to family.
 - **Maintenance window** — start/end date-time, optional reason, optional header image.
 - **Outage alerts** — a "we know it's down" notice with optional message, ETA, and image.
   Can also send itself automatically once the server has been unreachable for a configurable
-  delay (1 min – 12 h).
+  delay (1 min – 12 h), and optionally follow up with a "back online" email to everyone
+  when the server recovers (only if the automatic outage notice actually went out —
+  admin up/down alerts stay separate).
 - **Server down/up alerts** — admin-facing email the moment the server goes down and again
   when it recovers (separate recipient list supported).
 - Sent log of every email with success/failure.

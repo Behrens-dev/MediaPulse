@@ -375,8 +375,7 @@ async def create_job(payload: dict):
                         options["sub_charenc"] = enc
                 except ex.ExecError:
                     pass  # detection is best-effort; the job may still succeed
-            else:
-                raise _bad("Provide a subtitle file — upload one or give its path.")
+            # no subtitle file is fine too — remove-only / burn-an-existing-track jobs
 
         # dry-run the command builder now so bad options fail fast, with a clear message
         probe_data = await exec_.probe(in_path)

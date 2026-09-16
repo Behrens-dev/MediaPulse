@@ -73,7 +73,9 @@ SETTING_KEYS = [
     "smtp_from", "smtp_from_name",
     "recipients", "alert_recipients", "alert_server_down",
     "newsletter_enabled", "newsletter_day", "newsletter_hour", "newsletter_days_back",
+    "newsletter_library_order",
     "outage_auto_enabled", "outage_auto_delay_min", "outage_auto_message",
+    "outage_recovery_enabled",
     "auto_sync_interval_min", "update_check_enabled",
 ]
 
@@ -81,8 +83,9 @@ DEFAULTS = {
     "smtp_port": 587, "smtp_security": "starttls", "smtp_from_name": "MediaPulse",
     "recipients": [], "alert_recipients": [], "alert_server_down": True,
     "newsletter_enabled": False, "newsletter_day": 1, "newsletter_hour": 9,
-    "newsletter_days_back": 30,
+    "newsletter_days_back": 30, "newsletter_library_order": [],
     "outage_auto_enabled": False, "outage_auto_delay_min": 15, "outage_auto_message": "",
+    "outage_recovery_enabled": False,
     "auto_sync_interval_min": 0, "update_check_enabled": True,
 }
 
@@ -294,6 +297,7 @@ async def library_media(
     audio_codec: str = "",          # item must have at least one audio track with this codec
     audio_channels: str = "",       # e.g. "2" or "6" or "8"
     missing_stereo: bool = False,   # no 2.0 track at all
+    missing_51: bool = False,       # no 5.1 (6-channel) track at all
     only_surround: bool = False,    # has surround (>2ch) but no stereo
     sort: str = "title",
     order: str = "asc",
@@ -319,6 +323,8 @@ async def library_media(
         params.append(float(audio_channels))
     if missing_stereo or only_surround:
         where.append("NOT EXISTS (SELECT 1 FROM audio_streams a WHERE a.rating_key=m.rating_key AND a.channels<=2)")
+    if missing_51:
+        where.append("NOT EXISTS (SELECT 1 FROM audio_streams a WHERE a.rating_key=m.rating_key AND a.channels=6)")
     if only_surround:
         where.append("EXISTS (SELECT 1 FROM audio_streams a WHERE a.rating_key=m.rating_key AND a.channels>2)")
     w = " AND ".join(where)

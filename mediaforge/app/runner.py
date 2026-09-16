@@ -97,10 +97,11 @@ class JobRunner:
                         sub_path = await exec_.put_file(local, staged_remote)
                     else:
                         sub_path = local
-                else:
-                    sub_path = exec_.map(options.get("sub_path") or "")
-                    if not sub_path or not await exec_.exists(sub_path):
-                        raise ex.ExecError(f"Subtitle file not found: {sub_path or '(empty)'}")
+                elif options.get("sub_path"):
+                    sub_path = exec_.map(options["sub_path"])
+                    if not await exec_.exists(sub_path):
+                        raise ex.ExecError(f"Subtitle file not found: {sub_path}")
+                # else: remove-only / burn-an-existing-track job — no file needed
 
             probe = await exec_.probe(in_path)
             duration = ffmpeg_cmd.duration_ms(probe) or job["duration_ms"] or 0

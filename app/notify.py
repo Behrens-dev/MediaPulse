@@ -170,10 +170,26 @@ class _PosterCollector:
 
 # ---------- Recently added ----------
 
+def _ordered_sections(sections: list[dict], order: list) -> list[dict]:
+    """Apply the user's saved library order (list of section keys). Libraries not
+    in the saved order keep their Plex order, after the ordered ones."""
+    order = [str(k) for k in (order or [])]
+
+    def sort_key(pair):
+        pos, sec = pair
+        key = str(sec.get("key"))
+        return (order.index(key) if key in order else len(order), pos)
+
+    return [sec for _, sec in sorted(enumerate(sections), key=sort_key)]
+
+
 async def build_recently_added(days_back: int = 30, note: str = "") -> tuple[str, str, list[dict]]:
     client = await plex.get_client()
     cutoff = int(time.time()) - days_back * 86400
-    sections = await client.sections()
+    sections = _ordered_sections(
+        await client.sections(),
+        await db.get_setting("newsletter_library_order", []),
+    )
     posters = _PosterCollector(client)
     groups = []
 
@@ -366,6 +382,17 @@ async def send_server_status(down: bool, error: str = "") -> None:
         await send_email("server_status", subject, html, admin or None)
     except NotifyError as e:
         log.warning("could not send server status alert: %s", e)
+
+
+async def send_back_online() -> list[str]:
+    """Family-facing 'back online' notice, sent to ALL recipients — the follow-up
+    to an automatic outage notice (the admin up/down alert is separate)."""
+    server = await _server_name()
+    html = _env.get_template("server_status.html").render(
+        server=server, down=False, error="",
+        when=time.strftime("%Y-%m-%d %H:%M:%S"),
+    )
+    return await send_email("outage_recovery", f"{server} is back online", html, None)
 
 
 async def send_test(recipients: list[str] | None = None) -> list[str]:

@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.6.0"
 
 # baked in by the GitHub Actions build (--build-arg GIT_SHA=...); empty in dev
 GIT_SHA = os.environ.get("GIT_SHA", "")

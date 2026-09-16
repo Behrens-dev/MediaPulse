@@ -147,6 +147,7 @@
               <option value="8">7.1</option>
             </select>
             <label class="chk"><input type="checkbox" id="m-missing-stereo"> Missing stereo track</label>
+            <label class="chk"><input type="checkbox" id="m-missing-51"> Missing 5.1 track</label>
             <div class="sort-wrap">
               <button class="btn" id="m-sort-btn">Sort</button>
               <div id="m-sort-pop" class="sort-pop hidden">
@@ -188,6 +189,16 @@
             <label>Hour (0–23) <input type="number" id="nl-sched-hour" value="9" min="0" max="23"></label>
             <label>Look back (days) <input type="number" id="nl-sched-days" value="30" min="1" max="90"></label>
             <button class="btn" id="nl-save-sched">Save schedule</button>
+          </fieldset>
+
+          <fieldset class="sched-box sched-box-col">
+            <legend>Library order in the email</legend>
+            <p class="muted small full" style="margin:0">Libraries appear in the email in this
+            order (applies to previews, manual sends, and the monthly schedule).</p>
+            <div id="nl-lib-order" class="full"></div>
+            <div class="sched-row">
+              <button class="btn primary" id="nl-save-order">Save order</button>
+            </div>
           </fieldset>
         </div>
 
@@ -258,6 +269,9 @@
             <label class="full">Message included in the automatic notice (optional — no image is ever attached)
               <textarea id="og-auto-msg" rows="2" placeholder="The server is having issues and we're on it — no need to text me!"></textarea>
             </label>
+            <label class="chk full"><input type="checkbox" id="og-recovery">
+              Also email all recipients when the server is back online (only after an
+              automatic outage notice actually went out — admin up/down alerts are separate)</label>
             <div class="sched-row">
               <button class="btn" id="og-auto-preview">Preview auto notice</button>
               <button class="btn primary" id="og-save-auto">Save</button>

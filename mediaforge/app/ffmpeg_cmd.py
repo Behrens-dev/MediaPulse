@@ -404,40 +404,124 @@ def detect_sub_encoding(raw: bytes) -> str | None:
         return "cp1252"  # Windows "ANSI" — the usual culprit
 
 
+IMAGE_SUB_CODECS = {"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub",
+                    "dvb_subtitle", "xsub"}
+
+
+def _filter_path(path: str) -> str:
+    """Escape a filename for the subtitles= filter. ffmpeg applies TWO escaping
+    passes (filter option parser, then filtergraph parser), so special chars
+    need double escaping — see 'Notes on filtergraph escaping' in the docs."""
+    p = path.replace("\\", "/")
+    p = re.sub(r"(['\\:])", r"\\\1", p)        # level 1: option value (\ ' :)
+    p = re.sub(r"(['\\,;\[\]])", r"\\\1", p)   # level 2: filtergraph (\ ' , ; [ ])
+    return p
+
+
 def build_embed_sub(probe: dict, input_path: str, out_path: str, options: dict,
-                    sub_path: str) -> list[str]:
-    """Add a subtitle file as a soft (selectable) track. Video/audio are copied
-    byte-for-byte. Existing subtitle tracks are kept; the new one is appended."""
-    sub_ext = os.path.splitext(sub_path)[1].lower()
-    if sub_ext not in TEXT_SUB_EXTS:
-        raise BuildError(f"Unsupported subtitle type '{sub_ext}'. "
-                         f"Use one of: {', '.join(TEXT_SUB_EXTS)}")
+                    sub_path: str | None) -> list[str]:
+    """Subtitle surgery in one job: add a file as a soft track, remove existing
+    tracks (keep_subs = subtitle-relative indexes to keep), and/or burn one
+    subtitle permanently into the picture (burn = 'new' | 'existing').
+    Without a burn, video and audio are copied byte-for-byte."""
     container = os.path.splitext(out_path)[1].lower()
     existing = subtitle_streams(probe)
-    new_idx = len(existing)  # output subtitle-relative index of the new track
+
+    keep_opt = options.get("keep_subs")
+    keep = (set(range(len(existing))) if keep_opt is None
+            else {int(i) for i in keep_opt if 0 <= int(i) < len(existing)})
+
+    burn = options.get("burn") or "none"
+    burn_idx = -1
+    if burn == "existing":
+        burn_idx = int(options.get("burn_index", -1))
+        if burn_idx < 0 or burn_idx >= len(existing):
+            raise BuildError("The subtitle track chosen for burn-in doesn't exist in this file.")
+        keep.discard(burn_idx)  # it's baked into the picture now
+    elif burn == "new":
+        if not sub_path:
+            raise BuildError("Burning in the new subtitle needs a subtitle file — "
+                             "upload one or give its path.")
+    elif burn != "none":
+        raise BuildError(f"Unknown burn-in choice: {burn}")
+
+    adding = bool(sub_path) and burn != "new"
+    sub_ext = os.path.splitext(sub_path)[1].lower() if sub_path else ""
+    if sub_path and sub_ext not in TEXT_SUB_EXTS:
+        raise BuildError(f"Unsupported subtitle type '{sub_ext}'. "
+                         f"Use one of: {', '.join(TEXT_SUB_EXTS)}")
+
+    removing = len(keep) < len(existing) - (1 if burn == "existing" else 0)
+    if not adding and burn == "none" and not removing:
+        raise BuildError("Nothing to do — add a subtitle file, untick a track to "
+                         "remove it, or pick one to burn in.")
 
     argv = _prefix(input_path)
-    if options.get("sub_charenc"):
-        # input option for the FOLLOWING -i: decode the subtitle with this charset
-        argv += ["-sub_charenc", options["sub_charenc"]]
-    argv += ["-i", sub_path,
-             "-map", "0:v", "-map", "0:a", "-map", "0:s?", "-map", "1:0",
-             "-c:v", "copy", "-c:a", "copy"]
-    if container == ".mp4":
-        # MP4 only supports mov_text for text subtitles
-        argv += ["-c:s", "mov_text"]
-    else:
-        argv += ["-c:s", "copy"]
-        # keep .ass/.ssa as-is to preserve styling, convert everything else to srt
-        if sub_ext not in (".ass", ".ssa"):
-            argv += [f"-c:s:{new_idx}", "srt"]
+    if adding:
+        if options.get("sub_charenc"):
+            # input option for the FOLLOWING -i: decode the subtitle with this charset
+            argv += ["-sub_charenc", options["sub_charenc"]]
+        argv += ["-i", sub_path]
 
-    language = (options.get("language") or "eng").strip() or "eng"
-    argv += [f"-metadata:s:s:{new_idx}", f"language={language}"]
-    label = (options.get("label") or "").strip()
-    if label:
-        argv += [f"-metadata:s:s:{new_idx}", f"title={label}"]
-    argv += [f"-disposition:s:{new_idx}", "default" if options.get("make_default") else "0"]
+    # ---- video: copy, or re-encode with the subtitle rendered into it ----
+    if burn == "none":
+        argv += ["-map", "0:v", "-c:v", "copy"]
+    else:
+        video = options.get("video") or {}
+        vcodec = video.get("codec", "h264")
+        enc = VIDEO_ENCODERS.get(vcodec)
+        if enc is None:
+            raise BuildError(f"Unknown video codec for burn-in: {vcodec}")
+        if burn == "existing" and existing[burn_idx]["codec"] in IMAGE_SUB_CODECS:
+            # image subs (PGS/VOBSUB) are composited with overlay
+            argv += ["-filter_complex", f"[0:v:0][0:s:{burn_idx}]overlay[vout]",
+                     "-map", "[vout]"]
+        else:
+            if burn == "new":
+                vf = f"subtitles={_filter_path(sub_path)}"
+                if options.get("sub_charenc"):
+                    vf += f":charenc={options['sub_charenc']}"
+            else:
+                vf = f"subtitles={_filter_path(input_path)}:si={burn_idx}"
+            argv += ["-map", "0:v:0", "-vf", vf]
+        crf = VIDEO_QUALITY[vcodec].get(video.get("quality"),
+                                        VIDEO_QUALITY[vcodec]["balanced"])
+        speed = VIDEO_SPEED[vcodec].get(video.get("speed"),
+                                        VIDEO_SPEED[vcodec]["medium"])
+        if vcodec == "av1":
+            argv += ["-c:v", enc, "-crf", str(crf), "-b:v", "0",
+                     "-cpu-used", speed, "-row-mt", "1"]
+        else:
+            argv += ["-c:v", enc, "-crf", str(crf), "-preset", speed]
+        if vcodec == "h265" and container == ".mp4":
+            argv += ["-tag:v", "hvc1"]
+
+    argv += ["-map", "0:a", "-c:a", "copy"]
+
+    # ---- subtitle tracks: kept existing ones first, then the new soft track ----
+    kept = sorted(keep)
+    for i in kept:
+        argv += ["-map", f"0:s:{i}"]
+    if adding:
+        argv += ["-map", "1:0"]
+    new_idx = len(kept)  # output subtitle-relative index of the new track
+
+    if kept or adding:
+        if container == ".mp4":
+            # MP4 only supports mov_text for text subtitles
+            argv += ["-c:s", "mov_text"]
+        else:
+            argv += ["-c:s", "copy"]
+            # keep .ass/.ssa as-is to preserve styling, convert everything else to srt
+            if adding and sub_ext not in (".ass", ".ssa"):
+                argv += [f"-c:s:{new_idx}", "srt"]
+    if adding:
+        language = (options.get("language") or "eng").strip() or "eng"
+        argv += [f"-metadata:s:s:{new_idx}", f"language={language}"]
+        label = (options.get("label") or "").strip()
+        if label:
+            argv += [f"-metadata:s:s:{new_idx}", f"title={label}"]
+        argv += [f"-disposition:s:{new_idx}", "default" if options.get("make_default") else "0"]
     argv.append(out_path)
     return argv
 
@@ -536,8 +620,6 @@ BUILDERS = {
 def build(kind: str, probe: dict, input_path: str, out_path: str, options: dict,
           sub_path: str | None = None) -> list[str]:
     if kind == "embed_sub":
-        if not sub_path:
-            raise BuildError("No subtitle file available for this job.")
         return build_embed_sub(probe, input_path, out_path, options, sub_path)
     fn = BUILDERS.get(kind)
     if fn is None:

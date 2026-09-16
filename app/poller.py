@@ -176,12 +176,21 @@ class HealthMonitor:
             self.last_ok_at = int(time.time())
             self.last_error = ""
             if self.is_down:
+                everyone_was_notified = self.outage_sent
                 self.is_down = False
                 self.down_since = None
                 self.outage_sent = False
                 self.failures = 0
                 if await db.get_setting("alert_server_down", True):
                     await notify.send_server_status(down=False)
+                # if everyone got the automatic outage notice, optionally tell
+                # everyone it's back too (admin up/down alerts are separate)
+                if everyone_was_notified and await db.get_setting("outage_recovery_enabled", False):
+                    try:
+                        await notify.send_back_online()
+                        log.info("back-online notice sent to all recipients")
+                    except notify.NotifyError as e:
+                        log.warning("back-online notice failed: %s", e)
             self.failures = 0
         except plex.PlexError as e:
             self.failures += 1

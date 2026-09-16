@@ -86,7 +86,7 @@
             <div class="tabs" id="action-tabs">
               <button data-tab="downmix" class="active">Downmix audio</button>
               <button data-tab="convert">Re-encode / convert</button>
-              <button data-tab="embed_sub">Embed subtitles</button>
+              <button data-tab="embed_sub">Subtitles</button>
               <button data-tab="remove_audio">Remove audio</button>
               <button data-tab="audio_sync">Audio ↔ video sync</button>
               <button data-tab="sub_sync">Subtitle sync</button>
@@ -170,14 +170,19 @@
               </div>
             </div>
 
-            <!-- embed subtitle -->
+            <!-- subtitles: add / remove / burn in -->
             <div id="tab-embed_sub" class="tab-body hidden">
+              <p class="muted small">Add, remove, and burn-in can all happen in the same job.
+              Unless something is burned in, video and audio are copied byte-for-byte —
+              no re-encode, no quality loss.</p>
+
+              <h3>Add a subtitle (optional)</h3>
               <div class="form-grid">
                 <label>Subtitle file (.srt, .ass, .ssa, .vtt, .smi)
                   <input type="file" id="sub-file" accept=".srt,.ass,.ssa,.vtt,.smi">
                 </label>
                 <label>…or a path on the server (used if no file is chosen above)
-                  <input id="sub-path" placeholder="/mnt/pool/media/Movies/Movie (2024)/Movie.srt">
+                  <input id="sub-path" placeholder="D:\Plex_Bin\Plex Movies\Movie (2024)\Movie.srt">
                 </label>
                 <label>Track name — how it appears in Plex's subtitle menu
                   <input id="sub-label" placeholder="English (SDH)">
@@ -185,8 +190,35 @@
                 <label>Language code <input id="sub-lang" value="eng" style="max-width:120px"></label>
                 <label class="chk"><input type="checkbox" id="sub-default"> Make it the default (on by default for viewers)</label>
               </div>
-              <p class="muted small">Video and audio are copied byte-for-byte — no re-encode, no quality loss.
-              The track is selectable and off by default unless you check the box.</p>
+
+              <h3>Existing subtitle tracks</h3>
+              <p class="muted small">Uncheck the tracks you want removed. Everything checked is kept as-is.</p>
+              <div id="sub-keep-list" class="opts"></div>
+
+              <h3>Burn in</h3>
+              <p class="muted small">Burning writes one subtitle permanently into the picture —
+              ideal for forced subs (foreign-language dialog) that should always show, on every
+              player. It requires re-encoding the video, so it's slow (roughly real-time). A
+              burned track is not kept as a separate selectable track.</p>
+              <div class="form-grid two-col">
+                <label>Burn this subtitle
+                  <select id="sub-burn"><option value="none">None — subtitles stay selectable</option></select>
+                </label>
+                <span></span>
+                <label id="sub-burn-vrow" class="hidden">Video codec
+                  <select id="sub-burn-vcodec">
+                    <option value="h264">H.264 (fast, most compatible)</option>
+                    <option value="h265">H.265 / HEVC (smaller file)</option>
+                  </select>
+                </label>
+                <label id="sub-burn-qrow" class="hidden">Quality
+                  <select id="sub-burn-quality">
+                    <option value="high">High (bigger file)</option>
+                    <option value="balanced" selected>Balanced</option>
+                    <option value="small">Smaller file</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
             <!-- remove audio -->

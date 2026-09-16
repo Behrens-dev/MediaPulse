@@ -59,7 +59,7 @@ function channelName(ch) {
 const KIND_LABELS = {
   downmix: "Downmix audio",
   convert: "Re-encode / convert",
-  embed_sub: "Embed subtitles",
+  embed_sub: "Subtitles",
   remove_audio: "Remove audio",
   audio_sync: "Audio sync",
   sub_sync: "Subtitle sync",
@@ -347,9 +347,41 @@ function renderActions() {
       i.closest(".opt").classList.toggle("selected", i.checked)));
 
   renderConvertTab(t);
+  renderSubtitleTab(t);
 
   $("#actions-box").classList.remove("hidden");
 }
+
+/* ---------- subtitles tab (add / remove / burn in) ---------- */
+
+function renderSubtitleTab(t) {
+  const subs = t.subs || [];
+  $("#sub-keep-list").innerHTML = subs.map((s) => `
+    <label class="opt selected" data-s="${s.s_index}">
+      <input type="checkbox" checked data-s="${s.s_index}">
+      <span><b>s:${s.s_index} — ${esc((s.codec || "?").toUpperCase())} ${esc(s.language || "")}</b>
+      <span class="sub">${esc(s.title || "")}${s.default ? " (default)" : ""}</span></span>
+    </label>`).join("")
+    || '<div class="muted small">No embedded subtitle tracks in this file.</div>';
+  $$("#sub-keep-list input").forEach((i) =>
+    i.addEventListener("change", () =>
+      i.closest(".opt").classList.toggle("selected", i.checked)));
+
+  $("#sub-burn").innerHTML =
+    `<option value="none">None — subtitles stay selectable</option>
+     <option value="new">The new subtitle being added above</option>` +
+    subs.map((s) =>
+      `<option value="s:${s.s_index}">Existing track s:${s.s_index} — ${esc((s.codec || "?").toUpperCase())} ${esc(s.language || "")} ${esc(s.title || "")}</option>`).join("");
+  $("#sub-burn").value = "none";
+  onBurnChange();
+}
+
+function onBurnChange() {
+  const burning = $("#sub-burn").value !== "none";
+  $("#sub-burn-vrow").classList.toggle("hidden", !burning);
+  $("#sub-burn-qrow").classList.toggle("hidden", !burning);
+}
+$("#sub-burn").addEventListener("change", onBurnChange);
 
 /* ---------- combined re-encode / convert tab ---------- */
 
@@ -543,10 +575,30 @@ $("#queue-btn").addEventListener("click", async () => {
       const up = await readSubFile();
       if (up) { options.sub_b64 = up.b64; options.sub_name = up.name; }
       else if ($("#sub-path").value.trim()) options.sub_path = $("#sub-path").value.trim();
-      else throw new Error("Choose a subtitle file to upload, or enter its path on the server.");
+      const hasSub = !!(up || options.sub_path);
       options.label = $("#sub-label").value.trim();
       options.language = $("#sub-lang").value.trim() || "eng";
       options.make_default = $("#sub-default").checked;
+      options.keep_subs = $$("#sub-keep-list input").filter((i) => i.checked).map((i) => +i.dataset.s);
+      const totalSubs = $$("#sub-keep-list input").length;
+      const burnSel = $("#sub-burn").value;
+      if (burnSel === "new") {
+        if (!hasSub) throw new Error("Burning in the new subtitle needs a file — upload one or enter its path above.");
+        options.burn = "new";
+      } else if (burnSel.startsWith("s:")) {
+        options.burn = "existing";
+        options.burn_index = +burnSel.slice(2);
+      } else {
+        options.burn = "none";
+      }
+      if (options.burn !== "none") {
+        options.video = { codec: $("#sub-burn-vcodec").value, quality: $("#sub-burn-quality").value };
+      }
+      const removing = options.keep_subs.length <
+        totalSubs - (options.burn === "existing" ? 1 : 0);
+      if (!hasSub && options.burn === "none" && !removing) {
+        throw new Error("Nothing to do — add a subtitle file, untick a track to remove it, or pick one to burn in.");
+      }
     } else if (kind === "remove_audio") {
       const keep = $$("#remove-list input").filter((i) => i.checked).map((i) => +i.dataset.a);
       const total = $$("#remove-list input").length;
