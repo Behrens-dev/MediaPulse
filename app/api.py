@@ -73,7 +73,7 @@ SETTING_KEYS = [
     "smtp_from", "smtp_from_name",
     "recipients", "alert_recipients", "alert_server_down",
     "newsletter_enabled", "newsletter_day", "newsletter_hour", "newsletter_days_back",
-    "newsletter_library_order",
+    "newsletter_library_order", "newsletter_library_excluded",
     "outage_auto_enabled", "outage_auto_delay_min", "outage_auto_message",
     "outage_recovery_enabled",
     "auto_sync_interval_min", "update_check_enabled",
@@ -83,7 +83,7 @@ DEFAULTS = {
     "smtp_port": 587, "smtp_security": "starttls", "smtp_from_name": "MediaPulse",
     "recipients": [], "alert_recipients": [], "alert_server_down": True,
     "newsletter_enabled": False, "newsletter_day": 1, "newsletter_hour": 9,
-    "newsletter_days_back": 30, "newsletter_library_order": [],
+    "newsletter_days_back": 30, "newsletter_library_order": [], "newsletter_library_excluded": [],
     "outage_auto_enabled": False, "outage_auto_delay_min": 15, "outage_auto_message": "",
     "outage_recovery_enabled": False,
     "auto_sync_interval_min": 0, "update_check_enabled": True,
@@ -617,10 +617,26 @@ async def notify_log(limit: int = Query(50, le=200)):
 
 # ---------- users ----------
 
+# label + one-line description shown next to each checkbox on the Users page
+SUBSCRIPTION_LABELS = {
+    "recently_added": ("Recently added", "Monthly digest of new movies/shows/music"),
+    "recommendations": ("Recommendations", "Hand-picked watch-list emails"),
+    "maintenance": ("Maintenance", "Scheduled maintenance-window notices"),
+    "outage": ("Outage alerts", "Server-down notice and the back-online follow-up"),
+}
+
+
+@router.get("/notify/subscription-kinds")
+async def subscription_kinds():
+    return [{"kind": k, "label": lbl, "description": desc}
+            for k, (lbl, desc) in SUBSCRIPTION_LABELS.items()]
+
+
 @router.get("/users")
 async def users():
     client = await plex.get_client()
     aliases = await db.get_setting("user_aliases", {})
+    subscriptions = await db.get_setting("user_subscriptions", {})
     try:
         machine_id = (await client.server_info()).get("machineIdentifier", "")
         shared = await client.plextv_users()
@@ -636,21 +652,27 @@ async def users():
 
     out = []
 
+    def _subs_for(user_id: str) -> dict:
+        prefs = subscriptions.get(user_id) or {}
+        return {k: bool(prefs.get(k)) for k in notify.SUBSCRIPTION_KINDS}
+
     # server owner first
     try:
         acct = await client.plextv_account()
         owner_name = acct.get("username") or acct.get("title") or "Owner"
         st = stats.get(owner_name) or stats.get(acct.get("title", ""), {})
+        owner_id = str(acct.get("id", "owner"))
         out.append({
-            "id": str(acct.get("id", "owner")),
+            "id": owner_id,
             "username": owner_name,
             "email": acct.get("email", ""),
-            "alias": aliases.get(str(acct.get("id", "owner")), ""),
+            "alias": aliases.get(owner_id, ""),
             "access": "Owner — all libraries",
             "home": True,
             "restricted": False,
             "plays": st.get("plays", 0),
             "last_play": st.get("last_play"),
+            "subscriptions": _subs_for(owner_id),
         })
     except plex.PlexError:
         pass
@@ -673,18 +695,37 @@ async def users():
             access += " · Managed/restricted"
         display = u["username"] or u["title"]
         st = stats.get(display) or stats.get(u["title"], {})
+        uid = str(u["id"])
         out.append({
-            "id": str(u["id"]),
+            "id": uid,
             "username": display,
             "email": u["email"],
-            "alias": aliases.get(str(u["id"]), ""),
+            "alias": aliases.get(uid, ""),
             "access": access,
             "home": u["home"],
             "restricted": u["restricted"],
             "plays": st.get("plays", 0),
             "last_play": st.get("last_play"),
+            "subscriptions": _subs_for(uid),
         })
     return out
+
+
+@router.post("/users/subscription")
+async def set_subscription(payload: dict):
+    user_id = str(payload.get("user_id", ""))
+    kind = payload.get("kind", "")
+    enabled = bool(payload.get("enabled"))
+    if not user_id:
+        raise HTTPException(400, "user_id required")
+    if kind not in notify.SUBSCRIPTION_KINDS:
+        raise HTTPException(400, f"Unknown notification kind: {kind}")
+    subs = await db.get_setting("user_subscriptions", {})
+    prefs = dict(subs.get(user_id) or {})
+    prefs[kind] = enabled
+    subs[user_id] = prefs
+    await db.set_setting("user_subscriptions", subs)
+    return {"ok": True}
 
 
 @router.post("/users/alias")

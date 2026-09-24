@@ -192,12 +192,13 @@
           </fieldset>
 
           <fieldset class="sched-box sched-box-col">
-            <legend>Library order in the email</legend>
-            <p class="muted small full" style="margin:0">Libraries appear in the email in this
-            order (applies to previews, manual sends, and the monthly schedule).</p>
+            <legend>Libraries included</legend>
+            <p class="muted small full" style="margin:0">Uncheck a library to leave it out of the
+            email entirely, and use the arrows to set the order checked ones appear in. Applies to
+            previews, manual sends, and the monthly schedule.</p>
             <div id="nl-lib-order" class="full"></div>
             <div class="sched-row">
-              <button class="btn primary" id="nl-save-order">Save order</button>
+              <button class="btn primary" id="nl-save-order">Save</button>
             </div>
           </fieldset>
         </div>
@@ -317,7 +318,9 @@
       <section id="page-users" class="page hidden">
         <div class="page-head">
           <div class="muted small">Everyone with access to your Plex server (from your plex.tv account).
-          Aliases are only stored in MediaPulse — handy for remembering who's who.</div>
+          Aliases are only stored in MediaPulse — handy for remembering who's who. Check a box
+          to add that person to a notification's recipient list; leave everything unchecked for
+          a library-wide list to fall back to the address(es) under Notifications → Email settings.</div>
           <button class="btn" id="users-refresh">Refresh</button>
         </div>
         <div id="users-table"></div>

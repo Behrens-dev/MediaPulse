@@ -28,6 +28,13 @@ _env = Environment(
 MAX_POSTERS = 40          # cap inline images per email
 MAX_IMAGE_BYTES = 6_000_000
 
+# notification kinds a user can subscribe to from the Users page. "outage" covers
+# manual outage notices, automatic outage notices, AND the back-online follow-up —
+# all three are the same "is the server up" audience. Kinds not in this set (e.g.
+# admin server_status alerts, test emails) are never subscription-driven; they
+# always fall through to the flat Notifications -> Email settings recipient list.
+SUBSCRIPTION_KINDS = ("recently_added", "recommendations", "maintenance", "outage")
+
 
 class NotifyError(Exception):
     pass
@@ -50,12 +57,61 @@ async def _smtp_settings() -> dict:
     return s
 
 
-async def _recipients(override: list[str] | None = None) -> list[str]:
+async def _subscribed_emails(kind: str) -> list[str]:
+    """Emails of every Plex user whose Users-page checkboxes include `kind`.
+    Returns [] if the kind isn't subscribable or nobody has opted in — callers
+    fall back to the flat recipients list in that case."""
+    if kind not in SUBSCRIPTION_KINDS:
+        return []
+    subs = await db.get_setting("user_subscriptions", {})
+    wanted_ids = {uid for uid, prefs in subs.items() if isinstance(prefs, dict) and prefs.get(kind)}
+    if not wanted_ids:
+        return []
+
+    client = await plex.get_client()
+    emails: list[str] = []
+    seen: set[str] = set()
+
+    def _add(user_id: str, email: str) -> None:
+        email = (email or "").strip()
+        if user_id in wanted_ids and email and email not in seen:
+            seen.add(email)
+            emails.append(email)
+
+    try:
+        acct = await client.plextv_account()
+        _add(str(acct.get("id", "owner")), acct.get("email", ""))
+    except plex.PlexError:
+        pass
+
+    machine_id = ""
+    try:
+        machine_id = (await client.server_info()).get("machineIdentifier", "")
+    except plex.PlexError:
+        pass
+    try:
+        for u in await client.plextv_users():
+            srv = next((s for s in u["servers"] if s["machine_id"] == machine_id), None)
+            if machine_id and srv is None and u["servers"]:
+                continue  # shares a different server, not this one
+            _add(str(u["id"]), u["email"])
+    except plex.PlexError:
+        pass
+
+    return emails
+
+
+async def _recipients(kind: str, override: list[str] | None = None) -> list[str]:
     if override:
         return override
+    subscribed = await _subscribed_emails(kind)
+    if subscribed:
+        return subscribed
     recips = await db.get_setting("recipients", [])
     if not recips:
-        raise NotifyError("No recipients configured — add at least one email under Notifications.")
+        raise NotifyError(
+            "No recipients configured — check some notification boxes for people on the "
+            "Users page, or add a fallback address under Notifications → Email settings.")
     return recips
 
 
@@ -96,9 +152,14 @@ def _send_sync(smtp: dict, subject: str, html: str, recipients: list[str],
 
 async def send_email(kind: str, subject: str, html: str,
                      recipients: list[str] | None = None,
-                     images: list[dict] | None = None) -> list[str]:
+                     images: list[dict] | None = None,
+                     sub_kind: str | None = None) -> list[str]:
+    """`kind` is the sent-log label; `sub_kind` (defaults to `kind`) is which
+    Users-page subscription checkbox this maps to, for kinds where they differ
+    (e.g. the automatic outage notice and the back-online follow-up both
+    resolve against the 'outage' subscription, not their own log kind)."""
     smtp = await _smtp_settings()
-    recips = await _recipients(recipients)
+    recips = await _recipients(sub_kind or kind, recipients)
     loop = asyncio.get_running_loop()
     try:
         await loop.run_in_executor(None, _send_sync, smtp, subject, html, recips, images or [])
@@ -183,12 +244,20 @@ def _ordered_sections(sections: list[dict], order: list) -> list[dict]:
     return [sec for _, sec in sorted(enumerate(sections), key=sort_key)]
 
 
+def _filtered_ordered_sections(sections: list[dict], order: list, excluded: list) -> list[dict]:
+    """Drop libraries the user removed from the newsletter, then apply the order."""
+    excluded = {str(k) for k in (excluded or [])}
+    kept = [s for s in sections if str(s.get("key")) not in excluded]
+    return _ordered_sections(kept, order)
+
+
 async def build_recently_added(days_back: int = 30, note: str = "") -> tuple[str, str, list[dict]]:
     client = await plex.get_client()
     cutoff = int(time.time()) - days_back * 86400
-    sections = _ordered_sections(
+    sections = _filtered_ordered_sections(
         await client.sections(),
         await db.get_setting("newsletter_library_order", []),
+        await db.get_setting("newsletter_library_excluded", []),
     )
     posters = _PosterCollector(client)
     groups = []
@@ -364,7 +433,8 @@ async def send_outage(message: str = "", eta: str = "",
                       recipients: list[str] | None = None) -> list[str]:
     subject, html, images = await build_outage(message, eta, image_b64, image_mime, auto)
     kind = "outage_auto" if auto else "outage"
-    return await send_email(kind, subject, html, recipients, images)
+    # both variants resolve against the same "outage" subscription checkbox
+    return await send_email(kind, subject, html, recipients, images, sub_kind="outage")
 
 
 # ---------- Server up/down (admin alerts) ----------
@@ -385,14 +455,16 @@ async def send_server_status(down: bool, error: str = "") -> None:
 
 
 async def send_back_online() -> list[str]:
-    """Family-facing 'back online' notice, sent to ALL recipients — the follow-up
-    to an automatic outage notice (the admin up/down alert is separate)."""
+    """Family-facing 'back online' notice — the follow-up to an automatic outage
+    notice, sent to whoever is subscribed to outage notices on the Users page
+    (the admin up/down alert is separate)."""
     server = await _server_name()
     html = _env.get_template("server_status.html").render(
         server=server, down=False, error="",
         when=time.strftime("%Y-%m-%d %H:%M:%S"),
     )
-    return await send_email("outage_recovery", f"{server} is back online", html, None)
+    return await send_email("outage_recovery", f"{server} is back online", html, None,
+                            sub_kind="outage")
 
 
 async def send_test(recipients: list[str] | None = None) -> list[str]:

@@ -77,24 +77,30 @@ Runs as a single lightweight Docker container, designed for TrueNAS SCALE.
 - **Recently added** — digest with poster art. Movies show poster + summary; TV shows show the
   series poster + series summary with a bulleted list of exactly which episodes were added
   (S08E07 · Baja, …); music groups new tracks by album. Send on demand or on an automatic
-  monthly schedule, with an optional personal note, and put the libraries in whatever
-  order you like (movies first, documentaries last, …).
+  monthly schedule, with an optional personal note. Choose exactly which libraries are
+  included and in what order (movies first, documentaries last, or leave a library out
+  of the email entirely) from the Recently added tab.
 - **Recommendations** — search your own libraries, pick titles (poster art included), add a
   personal note per title, and send a styled "My recommended watch list" email to family.
 - **Maintenance window** — start/end date-time, optional reason, optional header image.
 - **Outage alerts** — a "we know it's down" notice with optional message, ETA, and image.
   Can also send itself automatically once the server has been unreachable for a configurable
-  delay (1 min – 12 h), and optionally follow up with a "back online" email to everyone
-  when the server recovers (only if the automatic outage notice actually went out —
+  delay (1 min – 12 h), and optionally follow up with a "back online" email to whoever's
+  subscribed to outage alerts (only if the automatic outage notice actually went out —
   admin up/down alerts stay separate).
 - **Server down/up alerts** — admin-facing email the moment the server goes down and again
   when it recovers (separate recipient list supported).
+- **Per-user subscriptions** — on the Users page, check exactly which notifications each
+  person should receive (recently added, recommendations, maintenance, outage alerts — any
+  combination, one person at a time). A notification with nobody checked falls back to the
+  flat recipient list under Email settings, so existing setups keep working unchanged.
 - Sent log of every email with success/failure.
 
 **👥 Users**
 - Everyone with access to your server (owner, shared users, Plex Home/managed users) with
   their email, library access, play counts, and last-watched — plus an alias field so you can
-  note who's actually who.
+  note who's actually who, and a checkbox per notification type to control who gets what
+  (see Notifications above).
 
 **🔔 Update notice** (both apps)
 - Every Sunday at midnight the app compares the commit it was built from against this

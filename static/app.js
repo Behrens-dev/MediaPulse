@@ -701,7 +701,7 @@ async function loadNotifySettings() {
   $("#og-auto-delay").value = String(s.outage_auto_delay_min || 15);
   $("#og-auto-msg").value = s.outage_auto_message || "";
   $("#og-recovery").checked = !!s.outage_recovery_enabled;
-  loadLibraryOrder(s.newsletter_library_order || []);
+  loadLibraryOrder(s.newsletter_library_order || [], s.newsletter_library_excluded || []);
 }
 
 function splitEmails(v) {
@@ -752,20 +752,27 @@ async function loadSentLog() {
 
 /* ---------- users ---------- */
 
+let subscriptionKinds = null;  // [{kind, label, description}], fetched once
+
 async function loadUsers() {
   const box = $("#users-table");
   box.innerHTML = `<div class="empty">Loading users from plex.tv…</div>`;
   try {
+    if (!subscriptionKinds) {
+      subscriptionKinds = await api.get("/api/notify/subscription-kinds").catch(() => []);
+    }
     const users = await api.get("/api/users");
     box.innerHTML = users.length ? `
       <table>
-        <thead><tr><th>Username</th><th>Alias (real name)</th><th>Email</th><th>Access</th><th>Plays</th><th>Last watched</th></tr></thead>
+        <thead><tr><th>Username</th><th>Alias (real name)</th><th>Email</th><th>Access</th>
+          <th>Notifications</th><th>Plays</th><th>Last watched</th></tr></thead>
         <tbody>${users.map((u) => `
           <tr>
             <td><b>${esc(u.username)}</b></td>
             <td><input class="alias-input" data-id="${esc(u.id)}" placeholder="Add a name…" value="${esc(u.alias)}"></td>
             <td>${esc(u.email || "—")}</td>
             <td>${esc(u.access)}</td>
+            <td>${subscriptionCell(u)}</td>
             <td>${u.plays || 0}</td>
             <td>${u.last_play ? fmtDate(u.last_play) : "—"}</td>
           </tr>`).join("")}</tbody>
@@ -775,11 +782,30 @@ async function loadUsers() {
         await api.post("/api/users/alias", { user_id: el.dataset.id, alias: el.value });
         toast("Alias saved");
       }));
+    $$(".sub-chk").forEach((el) =>
+      el.addEventListener("change", async () => {
+        await api.post("/api/users/subscription", {
+          user_id: el.dataset.id, kind: el.dataset.kind, enabled: el.checked,
+        });
+        toast(el.checked ? "Added to that notification's recipient list"
+                          : "Removed from that notification's recipient list");
+      }));
   } catch (e) {
     box.innerHTML = `<div class="empty">⚠ ${esc(e.message)}<br>
       <span class="small">The Users page asks plex.tv who has access to your server, so it needs
       internet access and your account-owner token.</span></div>`;
   }
+}
+
+function subscriptionCell(u) {
+  if (!u.email) return `<span class="muted small">No email on file</span>`;
+  if (!subscriptionKinds || !subscriptionKinds.length) return `<span class="muted small">—</span>`;
+  const subs = u.subscriptions || {};
+  return `<div class="sub-kinds">${subscriptionKinds.map((k) => `
+    <label title="${esc(k.description || "")}">
+      <input type="checkbox" class="sub-chk" data-id="${esc(u.id)}" data-kind="${esc(k.kind)}" ${subs[k.kind] ? "checked" : ""}>
+      ${esc(k.label)}
+    </label>`).join("")}</div>`;
 }
 
 $("#users-refresh").addEventListener("click", loadUsers);
@@ -838,25 +864,26 @@ $("#plex-save").addEventListener("click", async () => {
   refreshStatus();
 });
 
-/* ---------- newsletter library order ---------- */
+/* ---------- newsletter: which libraries + what order ---------- */
 
-let nlLibOrder = [];  // [{key, title}] in email order
+let nlLibOrder = [];  // [{key, title, enabled}] in email order
 
-async function loadLibraryOrder(savedOrder) {
+async function loadLibraryOrder(savedOrder, savedExcluded) {
   const box = $("#nl-lib-order");
   let libs;
   try {
     libs = await api.get("/api/libraries");
   } catch (e) {
-    box.innerHTML = `<div class="muted small">Connect Plex to configure the library order (${esc(e.message)})</div>`;
+    box.innerHTML = `<div class="muted small">Connect Plex to configure included libraries (${esc(e.message)})</div>`;
     return;
   }
   const saved = (savedOrder || []).map(String);
+  const excluded = new Set((savedExcluded || []).map(String));
   // saved order first (only libraries that still exist), then the rest in Plex order
   nlLibOrder = [
     ...saved.map((k) => libs.find((l) => String(l.key) === k)).filter(Boolean),
     ...libs.filter((l) => !saved.includes(String(l.key))),
-  ].map((l) => ({ key: String(l.key), title: l.title }));
+  ].map((l) => ({ key: String(l.key), title: l.title, enabled: !excluded.has(String(l.key)) }));
   renderLibraryOrder();
 }
 
@@ -866,13 +893,23 @@ function renderLibraryOrder() {
     box.innerHTML = `<div class="muted small">No libraries found.</div>`;
     return;
   }
-  box.innerHTML = nlLibOrder.map((l, i) => `
-    <div class="order-row">
-      <span class="order-num">${i + 1}</span>
+  let n = 0;
+  box.innerHTML = nlLibOrder.map((l, i) => {
+    const num = l.enabled ? String(++n) : "—";
+    return `
+    <div class="order-row${l.enabled ? "" : " order-row-off"}">
+      <input type="checkbox" class="order-chk" data-i="${i}" ${l.enabled ? "checked" : ""}>
+      <span class="order-num">${num}</span>
       <span class="order-title">${esc(l.title)}</span>
       <button class="btn ghost small" data-dir="-1" data-i="${i}" ${i === 0 ? "disabled" : ""}>↑</button>
       <button class="btn ghost small" data-dir="1" data-i="${i}" ${i === nlLibOrder.length - 1 ? "disabled" : ""}>↓</button>
-    </div>`).join("");
+    </div>`;
+  }).join("");
+  $$("#nl-lib-order .order-chk").forEach((c) =>
+    c.addEventListener("change", () => {
+      nlLibOrder[+c.dataset.i].enabled = c.checked;
+      renderLibraryOrder();
+    }));
   $$("#nl-lib-order button").forEach((b) =>
     b.addEventListener("click", () => {
       const i = +b.dataset.i, j = i + (+b.dataset.dir);
@@ -884,8 +921,9 @@ function renderLibraryOrder() {
 $("#nl-save-order").addEventListener("click", async () => {
   await api.post("/api/settings", {
     newsletter_library_order: nlLibOrder.map((l) => l.key),
+    newsletter_library_excluded: nlLibOrder.filter((l) => !l.enabled).map((l) => l.key),
   });
-  toast("Library order saved");
+  toast("Saved");
 });
 
 /* ---------- backup & restore ---------- */
