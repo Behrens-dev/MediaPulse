@@ -13,6 +13,9 @@ services:
       - PLEX_URL=${PLEX_URL:-}
       - PLEX_TOKEN=${PLEX_TOKEN:-}
       - TZ=${TZ:-America/New_York}
+      # Login password. If unset, one is generated on first start and printed
+      # once in the container log (docker logs <container>).
+      - MEDIAPULSE_PASSWORD=${MEDIAPULSE_PASSWORD:-}
 
 volumes:
   mediapulse-config:

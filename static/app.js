@@ -7,6 +7,7 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 const api = {
   async get(path) {
     const r = await fetch(path);
+    if (r.status === 401) { location.href = "/login"; throw new Error("Signed out"); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     return r.json();
   },
@@ -16,6 +17,7 @@ const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {}),
     });
+    if (r.status === 401) { location.href = "/login"; throw new Error("Signed out"); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     return r.json();
   },
@@ -686,7 +688,8 @@ async function loadNotifySettings() {
   $("#smtp-host").value = s.smtp_host || "";
   $("#smtp-port").value = s.smtp_port || 587;
   $("#smtp-user").value = s.smtp_username || "";
-  $("#smtp-pass").value = s.smtp_password || "";
+  $("#smtp-pass").value = "";
+  $("#smtp-pass").placeholder = s.smtp_password_set ? "Saved — leave blank to keep" : "";
   $("#smtp-security").value = s.smtp_security || "starttls";
   $("#smtp-from").value = s.smtp_from || "";
   $("#smtp-from-name").value = s.smtp_from_name || "MediaPulse";
@@ -815,7 +818,8 @@ $("#users-refresh").addEventListener("click", loadUsers);
 async function loadSettings() {
   const s = await api.get("/api/settings");
   $("#plex-url").value = s.plex_url || "";
-  $("#plex-token").value = s.plex_token || "";
+  $("#plex-token").value = "";
+  $("#plex-token").placeholder = s.plex_token_set ? "Saved — leave blank to keep" : "";
   $("#server-name").value = s.server_display_name || "";
   $("#update-check-enabled").checked = s.update_check_enabled !== false;
 }

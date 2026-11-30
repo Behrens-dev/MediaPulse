@@ -174,15 +174,36 @@ class SSHExecutor:
     def map(self, path: str) -> str:
         return map_path(path, self.maps)
 
+    def _q(self, arg: str) -> str:
+        """Quote ONE argument for the remote shell so it is always literal text.
+
+        Args include file paths that come from Plex and from API callers, so
+        they must never be able to break out of the quoting:
+          * POSIX sh  -> shlex.quote (single quotes)
+          * PowerShell -> single quotes: no $() / $var expansion inside; any
+            single-quote char (incl. the typographic ones PowerShell also
+            accepts) is escaped by doubling it.
+          * cmd.exe   -> double quotes; reject " (breaks out) and % (variable
+            expansion still happens inside quotes). Neither is legal/likely
+            in a Windows media path.
+        """
+        if any(c in arg for c in "\0\r\n"):
+            raise ExecError("Refusing an argument containing control characters.")
+        if not self.windows:
+            return shlex.quote(arg)
+        if self._win_shell == "powershell":
+            for q in "'\u2018\u2019\u201a\u201b":
+                arg = arg.replace(q, q * 2)
+            return f"'{arg}'"
+        if '"' in arg or "%" in arg:
+            raise ExecError(f"Refusing a path containing \" or % for cmd.exe: {arg!r}")
+        return f'"{arg}"'
+
     def _cmd(self, argv: list[str]) -> str:
         """Build a shell command string for the remote server's shell."""
-        if self.windows:
-            # double-quote every arg; our args never contain quotes, and
-            # neither cmd nor PowerShell interpret | or & inside double quotes
-            quoted = " ".join(f'"{a}"' for a in argv)
-            # PowerShell needs the call operator to run a quoted command name
-            return ("& " + quoted) if self._win_shell == "powershell" else quoted
-        return " ".join(shlex.quote(a) for a in argv)
+        quoted = " ".join(self._q(a) for a in argv)
+        # PowerShell needs the call operator to run a quoted command name
+        return ("& " + quoted) if self.windows and self._win_shell == "powershell" else quoted
 
     async def _ensure_win_shell(self) -> None:
         """Figure out (once) whether the Windows SSH shell is cmd or PowerShell,
@@ -276,9 +297,9 @@ class SSHExecutor:
         if self.windows:
             await self._ensure_win_shell()
             if self._win_shell == "powershell":
-                cmd = f'if (Test-Path -LiteralPath "{path}") {{ exit 0 }} else {{ exit 1 }}'
+                cmd = f'if (Test-Path -LiteralPath {self._q(path)}) {{ exit 0 }} else {{ exit 1 }}'
             else:
-                cmd = f'if exist "{path}" (exit 0) else (exit 1)'
+                cmd = f'if exist {self._q(path)} (exit 0) else (exit 1)'
             rc, _, _ = await self._run_raw(cmd, timeout=30.0)
             return rc == 0
         rc, _, _ = await self._run(["test", "-e", path], timeout=30.0)
@@ -312,10 +333,10 @@ class SSHExecutor:
             await self._ensure_win_shell()
             if self._win_shell == "powershell":
                 await self._run_raw(
-                    f'Remove-Item -LiteralPath "{path}" -Force -ErrorAction SilentlyContinue',
+                    f'Remove-Item -LiteralPath {self._q(path)} -Force -ErrorAction SilentlyContinue',
                     timeout=30.0)
             else:
-                await self._run_raw(f'del /f /q "{path}"', timeout=30.0)
+                await self._run_raw(f'del /f /q {self._q(path)}', timeout=30.0)
         else:
             await self._run(["rm", "-f", path], timeout=30.0)
 

@@ -86,6 +86,9 @@ SETTING_KEYS = [
     "path_maps_local", "path_maps_ssh", "update_check_enabled",
 ]
 
+# returned to the UI only as <key>_set: true/false
+SECRET_KEYS = ("plex_token", "ssh_password", "ssh_key", "ssh_key_passphrase")
+
 DEFAULTS = {
     "exec_mode": "local",
     "ssh_port": 22,
@@ -105,6 +108,10 @@ async def get_settings():
     if not out["plex_url"]:
         client = await plex.get_client()  # picks up env-var fallback
         out["plex_url"], out["plex_token"] = client.base_url, client.token
+    # never send secrets back to the browser — only whether one is saved
+    for k in SECRET_KEYS:
+        out[k + "_set"] = bool(out.get(k))
+        out[k] = ""
     return out
 
 
@@ -124,6 +131,8 @@ async def save_settings(payload: dict):
         if auth == "key" and not has_key:
             raise _bad("Key authentication selected — paste the account's private key.")
     for k, v in payload.items():
+        if k in SECRET_KEYS and v in (None, ""):
+            continue  # blank secret field = keep the saved value
         if k in SETTING_KEYS:
             await db.set_setting(k, v)
     return {"ok": True}
@@ -131,7 +140,8 @@ async def save_settings(payload: dict):
 
 @router.post("/settings/test-plex")
 async def test_plex(payload: dict):
-    client = plex.PlexClient(payload.get("plex_url", ""), payload.get("plex_token", ""))
+    token = payload.get("plex_token") or (await plex.get_client()).token  # blank = saved token
+    client = plex.PlexClient(payload.get("plex_url", ""), token)
     try:
         mc = await client.server_info()
         return {"ok": True, "name": mc.get("friendlyName"), "version": mc.get("version")}
