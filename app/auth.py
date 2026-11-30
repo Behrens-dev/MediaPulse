@@ -1,8 +1,11 @@
 """Login gate for the whole app: one admin password and a signed session cookie.
 
-Password source, in order:
-  1. <PREFIX>_PASSWORD env var (always wins; changing it logs everyone out)
-  2. the hash already stored in DATA_DIR/auth.json
+Password source, checked at every start, in order:
+  1. <PREFIX>_PASSWORD env var (always wins; changing it logs everyone out).
+     While it is set, changing the password in Settings is disabled, because
+     the env var would overwrite it again on the next restart.
+  2. the hash already stored in DATA_DIR/auth.json (set by 1, 3 or Settings).
+     Removing the env var after a reset therefore KEEPS that password.
   3. first start with neither: a random password is generated, stored hashed,
      and printed ONCE to the container log.
 
@@ -30,6 +33,7 @@ SESSION_TTL = 30 * 24 * 3600          # 30 days
 PUBLIC_PATHS = {"/login", "/api/login", "/api/logout", "/api/health"}
 PUBLIC_PREFIXES = ("/static/",)
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+MIN_PASSWORD_LEN = 12
 MAX_FAILS = 5                         # failed logins per client IP ...
 FAIL_WINDOW = 300                     # ... within this many seconds -> locked out
 
@@ -69,6 +73,7 @@ class Auth:
         self.env_password = os.environ.get(f"{env_prefix}_PASSWORD", "")
         self.env_name = f"{env_prefix}_PASSWORD"
         self._hash = ""
+        self._secret = ""
         self._key = b""
         self._fails: dict[str, list[float]] = {}
 
@@ -99,12 +104,16 @@ class Auth:
                 f"\n  {self.app_name} login password (generated, shown once): {pw}"
                 f"\n  Set {self.env_name} to choose your own."
                 "\n" + "=" * 64)
-        if changed:
-            self.file.write_text(json.dumps(data))
-            os.chmod(self.file, 0o600)
-        self._hash = data["hash"]
+        self._secret = data["secret"]
+        self._set_hash(data["hash"], save=changed)
+
+    def _set_hash(self, new_hash: str, save: bool = True) -> None:
+        self._hash = new_hash
         # signing key depends on the password hash: a new password logs everyone out
-        self._key = hashlib.sha256((data["secret"] + self._hash).encode()).digest()
+        self._key = hashlib.sha256((self._secret + self._hash).encode()).digest()
+        if save:
+            self.file.write_text(json.dumps({"secret": self._secret, "hash": self._hash}))
+            os.chmod(self.file, 0o600)
 
     # ---------- sessions ----------
 
@@ -144,11 +153,20 @@ class Auth:
                  request.headers.get("x-forwarded-host", "").lower()}
         return o in hosts
 
+    def _fail(self, ip: str) -> None:
+        self._fails.setdefault(ip, []).append(time.time())
+
     def _locked(self, ip: str) -> bool:
         now = time.time()
         recent = [t for t in self._fails.get(ip, []) if now - t < FAIL_WINDOW]
         self._fails[ip] = recent
         return len(recent) >= MAX_FAILS
+
+    def _set_cookie(self, request: Request, resp) -> None:
+        https = (request.url.scheme == "https"
+                 or request.headers.get("x-forwarded-proto") == "https")
+        resp.set_cookie(self.cookie, self.new_session(), max_age=SESSION_TTL,
+                        httponly=True, samesite="strict", secure=https, path="/")
 
     # ---------- wiring ----------
 
@@ -186,15 +204,46 @@ class Auth:
             except ValueError:
                 pw = ""
             if not verify_password(pw, auth._hash):
-                auth._fails.setdefault(ip, []).append(time.time())
+                auth._fail(ip)
                 log.warning("failed login from %s", ip)
                 return JSONResponse({"detail": "Wrong password"}, 401)
             auth._fails.pop(ip, None)
             resp = JSONResponse({"ok": True})
-            https = (request.url.scheme == "https"
-                     or request.headers.get("x-forwarded-proto") == "https")
-            resp.set_cookie(auth.cookie, auth.new_session(), max_age=SESSION_TTL,
-                            httponly=True, samesite="strict", secure=https, path="/")
+            auth._set_cookie(request, resp)
+            return resp
+
+        @app.get("/api/auth/info", include_in_schema=False)
+        async def auth_info():
+            return {"env_managed": bool(auth.env_password), "env_var": auth.env_name,
+                    "min_length": MIN_PASSWORD_LEN}
+
+        @app.post("/api/auth/password", include_in_schema=False)
+        async def change_password(request: Request):
+            # 403 (not 401) for a wrong current password, so the UI doesn't treat
+            # it as "signed out" and bounce to the login page
+            if auth.env_password:
+                return JSONResponse({"detail": f"The password is set by {auth.env_name}. "
+                                     "Remove that variable from the app config to manage "
+                                     "it here (your current password is kept)."}, 409)
+            ip = auth._client_ip(request)
+            if auth._locked(ip):
+                return JSONResponse({"detail": "Too many attempts — wait a few minutes."}, 429)
+            try:
+                body = await request.json()
+            except ValueError:
+                body = {}
+            current, new = str(body.get("current", "")), str(body.get("new", ""))
+            if not verify_password(current, auth._hash):
+                auth._fail(ip)
+                log.warning("failed password change from %s (wrong current password)", ip)
+                return JSONResponse({"detail": "Current password is wrong."}, 403)
+            if len(new) < MIN_PASSWORD_LEN:
+                return JSONResponse({"detail": f"New password must be at least "
+                                     f"{MIN_PASSWORD_LEN} characters."}, 400)
+            auth._set_hash(hash_password(new))      # every other session is now invalid
+            log.info("password changed from %s", ip)
+            resp = JSONResponse({"ok": True})
+            auth._set_cookie(request, resp)         # ...but keep this browser signed in
             return resp
 
         @app.post("/api/logout", include_in_schema=False)

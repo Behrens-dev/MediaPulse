@@ -379,6 +379,22 @@
         </div>
 
         <div class="panel" style="max-width:680px; margin-top:16px">
+          <h3 style="margin:0 0 10px">Login password</h3>
+          <p id="pw-env-note" class="muted small hidden"></p>
+          <div id="pw-form" class="form-grid">
+            <label>Current password <input id="pw-current" type="password" autocomplete="current-password"></label>
+            <label>New password <input id="pw-new" type="password" autocomplete="new-password"></label>
+            <label>Confirm new password <input id="pw-confirm" type="password" autocomplete="new-password"></label>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" id="pw-save">Change password</button>
+          </div>
+          <div id="pw-msg" class="msg"></div>
+          <p class="muted small">Changing the password signs out every other browser.
+          Forgot it? See <b>Login &amp; password</b> in the project README.</p>
+        </div>
+
+        <div class="panel" style="max-width:680px; margin-top:16px">
           <h3 style="margin:0 0 10px">Updates</h3>
           <label class="chk"><input type="checkbox" id="update-check-enabled" checked>
             Check for new versions every Sunday at midnight</label>
