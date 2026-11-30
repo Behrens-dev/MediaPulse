@@ -60,6 +60,8 @@
     <header class="topbar">
       <h1 id="page-title">Activity</h1>
       <div id="topbar-info" class="muted"></div>
+      <button class="btn ghost small" id="logout-btn" style="margin-left:auto"
+        onclick="fetch('/api/logout',{method:'POST'}).then(()=>location.href='/login')">Sign out</button>
     </header>
 
     <main>

@@ -7,6 +7,7 @@ const $$ = (sel) => [...document.querySelectorAll(sel)];
 const api = {
   async get(path) {
     const r = await fetch(path);
+    if (r.status === 401) { location.href = "/login"; throw new Error("Signed out"); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     return r.json();
   },
@@ -16,6 +17,7 @@ const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body || {}),
     });
+    if (r.status === 401) { location.href = "/login"; throw new Error("Signed out"); }
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
     return r.json();
   },
@@ -770,7 +772,8 @@ async function loadSettings() {
   try {
     const s = await api.get("/api/settings");
     $("#plex-url").value = s.plex_url || "";
-    $("#plex-token").value = s.plex_token || "";
+    $("#plex-token").value = "";
+    $("#plex-token").placeholder = s.plex_token_set ? "Saved — leave blank to keep" : "";
     $$("input[name=exec-mode]").forEach((i) => { i.checked = i.value === (s.exec_mode || "local"); });
     $("#ssh-host").value = s.ssh_host || "";
     $("#ssh-port").value = s.ssh_port || 22;
