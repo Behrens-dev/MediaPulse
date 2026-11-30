@@ -923,3 +923,34 @@ $("#exec-test").addEventListener("click", async () => {
       : r.error;
   } catch (e) { m.className = "msg err"; m.textContent = e.message; }
 });
+
+/* ---------- login password (shared with the other app — keep in sync) ---------- */
+async function setupPasswordPanel() {
+  const msg = $("#pw-msg");
+  const show = (text, ok) => { msg.textContent = text; msg.className = "msg " + (ok ? "ok" : "err"); };
+  let info;
+  try { info = await api.get("/api/auth/info"); } catch (e) { return; }
+  if (info.env_managed) {
+    const note = $("#pw-env-note");
+    note.textContent = `The password is set by the ${info.env_var} environment variable, ` +
+      "so it can't be changed here (it would be overwritten on the next restart). " +
+      "To manage it here, remove that variable from the app's config and redeploy — " +
+      "your current password is kept.";
+    note.classList.remove("hidden");
+    $("#pw-form").classList.add("hidden");
+    $("#pw-save").disabled = true;
+    return;
+  }
+  $("#pw-new").placeholder = `At least ${info.min_length} characters`;
+  $("#pw-save").addEventListener("click", async () => {
+    const current = $("#pw-current").value, next = $("#pw-new").value;
+    if (next !== $("#pw-confirm").value) return show("New passwords don't match.", false);
+    if (next.length < info.min_length) return show(`Use at least ${info.min_length} characters.`, false);
+    try {
+      await api.post("/api/auth/password", { current, new: next });
+      ["#pw-current", "#pw-new", "#pw-confirm"].forEach((s) => { $(s).value = ""; });
+      show("Password changed. Other browsers have been signed out.", true);
+    } catch (e) { show(e.message, false); }
+  });
+}
+setupPasswordPanel();

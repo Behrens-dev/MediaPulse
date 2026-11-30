@@ -131,7 +131,10 @@ services:
       - '8191:8191'
     environment:
       TZ: America/New_York
+      # optional: choose the login password (otherwise it's printed once in Logs)
+      # MEDIAFORGE_PASSWORD: "change-me"
     volumes:
+      # its OWN folder — never share MediaPulse's /config folder
       - '/mnt/<pool>/apps/mediaforge:/config'
       # Only for "in the container" mode — mount your media:
       # - '/mnt/<pool>/media:/media'
@@ -141,7 +144,11 @@ In **SSH mode the media mount is not needed at all** — the container never tou
 files. Note the quoted volume lines: quoting is the reliable way to handle spaces in
 pool/dataset names.
 
-Open `http://<truenas-ip>:8191` → Settings → enter the Plex URL + token, pick the
+Open `http://<truenas-ip>:8191` and sign in. Login, changing the password and
+**resetting a forgotten password** work exactly like MediaPulse (variable
+`MEDIAFORGE_PASSWORD`) — see [Login & password](../README.md#login--password).
+
+Then go to Settings → enter the Plex URL + token, pick the
 execution mode, **Test ffmpeg**, Save. Then search your library on the Convert page —
 the tracks table should say *(ffprobe, on the Plex server)* or *(… in the container)*.
 
