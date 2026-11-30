@@ -26,7 +26,6 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 log = logging.getLogger("auth")
 
-COOKIE = "session"
 SESSION_TTL = 30 * 24 * 3600          # 30 days
 PUBLIC_PATHS = {"/login", "/api/login", "/api/logout", "/api/health"}
 PUBLIC_PREFIXES = ("/static/",)
@@ -63,6 +62,9 @@ def verify_password(pw: str, stored: str) -> bool:
 class Auth:
     def __init__(self, app_name: str, data_dir: Path, env_prefix: str):
         self.app_name = app_name
+        # browsers don't separate cookies by port, so apps sharing a host
+        # (e.g. :8181 and :8191) need distinct cookie names
+        self.cookie = f"{app_name.lower()}_session"
         self.file = data_dir / "auth.json"
         self.env_password = os.environ.get(f"{env_prefix}_PASSWORD", "")
         self.env_name = f"{env_prefix}_PASSWORD"
@@ -160,7 +162,7 @@ class Auth:
                 return JSONResponse({"detail": "Cross-origin request blocked"}, 403)
             if path in PUBLIC_PATHS or path.startswith(PUBLIC_PREFIXES):
                 return await call_next(request)
-            if not auth.valid(request.cookies.get(COOKIE)):
+            if not auth.valid(request.cookies.get(auth.cookie)):
                 if path.startswith("/api/"):
                     return JSONResponse({"detail": "Not authenticated"}, 401)
                 return RedirectResponse("/login", 303)
@@ -191,14 +193,14 @@ class Auth:
             resp = JSONResponse({"ok": True})
             https = (request.url.scheme == "https"
                      or request.headers.get("x-forwarded-proto") == "https")
-            resp.set_cookie(COOKIE, auth.new_session(), max_age=SESSION_TTL,
+            resp.set_cookie(auth.cookie, auth.new_session(), max_age=SESSION_TTL,
                             httponly=True, samesite="strict", secure=https, path="/")
             return resp
 
         @app.post("/api/logout", include_in_schema=False)
         async def logout():
             resp = JSONResponse({"ok": True})
-            resp.delete_cookie(COOKIE, path="/")
+            resp.delete_cookie(auth.cookie, path="/")
             return resp
 
 
